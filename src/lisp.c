@@ -109,6 +109,39 @@ lisp_cell_t *lisp_read(lisp_t * l, io_t * i) {
 	return ret;
 }
 
+lisp_read_status_t lisp_read_checked(
+        lisp_t *l, io_t *i, lisp_cell_t **expression) {
+        assert(l && i && expression);
+        lisp_cell_t *ret;
+        int restore_used = 0, r;
+        jmp_buf restore;
+
+        *expression = NULL;
+        l->reader_incomplete = 0;
+
+        if (l->recover_init) {
+                memcpy(restore, l->recover, sizeof(jmp_buf));
+                restore_used = 1;
+        }
+
+        if ((r = setjmp(l->recover))) {
+                LISP_RECOVER_RESTORE(restore_used, l, restore);
+                return LISP_READ_ERROR;
+        }
+
+        l->recover_init = 1;
+        ret = reader(l, i);
+        int incomplete = l->reader_incomplete;
+        LISP_RECOVER_RESTORE(restore_used, l, restore);
+
+        if (ret) {
+                *expression = ret;
+                return LISP_READ_OK;
+        }
+
+        return incomplete ? LISP_READ_INCOMPLETE : LISP_READ_EOF;
+}
+
 int lisp_print(lisp_t * l, lisp_cell_t * ob) {
 	assert(l && ob);
 	const int ret = printer(l, lisp_get_output(l), ob, 0);

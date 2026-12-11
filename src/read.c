@@ -99,65 +99,72 @@ static char *lexer(lisp_t * l, io_t * i) {
 
 /**@brief handle parsing a string*/
 static char *read_string(lisp_t * l, io_t * i) {
-	assert(l && i);
-	int ch;
-	char num[4] = { 0, 0, 0, 0 };
-	l->buf_used = 0;
-	for (;;) {
-		if ((ch = io_getc(i)) == EOF)
-			return NULL;
-		if (ch == '\\') {
-			ch = io_getc(i);
-			switch (ch) {
-			case '\\':
-				add_char(l, '\\');
-				continue;
-			case 'n':
-				add_char(l, '\n');
-				continue;
-			case 't':
-				add_char(l, '\t');
-				continue;
-			case 'r':
-				add_char(l, '\r');
-				continue;
-			case '"':
-				add_char(l, '"');
-				continue;
-			case '0':
-			case '1':
-			case '2':
-			case '3':
-				num[0] = ch;
-				if (io_read(num+1, 2, i) != 2)
-				       goto fail;
-				if (num[strspn(num, "01234567")])
-					goto fail;
-				ch = (char)strtol(num, NULL, 8);
-				if (!ch) /*currently cannot handle NUL in strings*/
-					goto fail;
-				add_char(l, ch);
-				continue;
- fail:				LISP_RECOVER(l, "%y'invalid-escape-literal\n %r\"%s\"%t", num);
-				assert(0);  /* not reached */
-				break;
-			case EOF:
-				return NULL;
-			default:
-				LISP_RECOVER(l, "%y'invalid-escape-char\n %r\"%c\"%t", ch);
-			}
-		}
-		if (ch == '"')
-			return new_token(l);
-		add_char(l, ch);
-	}
-	return NULL;
+        assert(l && i);
+        int ch;
+        char num[4] = { 0, 0, 0, 0 };
+        l->buf_used = 0;
+        for (;;) {
+                if ((ch = io_getc(i)) == EOF) {
+                        l->reader_incomplete = 1;
+                        return NULL;
+                }
+                if (ch == '\\') {
+                        ch = io_getc(i);
+                        switch (ch) {
+                        case '\\':
+                                add_char(l, '\\');
+                                continue;
+                        case 'n':
+                                add_char(l, '\n');
+                                continue;
+                        case 't':
+                                add_char(l, '\t');
+                                continue;
+                        case 'r':
+                                add_char(l, '\r');
+                                continue;
+                        case '"':
+                                add_char(l, '"');
+                                continue;
+                        case '0':
+                        case '1':
+                        case '2':
+                        case '3':
+                                num[0] = ch;
+                                if (io_read(num+1, 2, i) != 2) {
+                                        l->reader_incomplete = 1;
+                                        return NULL;
+                                }
+                                if (num[strspn(num, "01234567")])
+                                        goto fail;
+                                ch = (char)strtol(num, NULL, 8);
+                                if (!ch) /*currently cannot handle NUL in strings*/
+                                        goto fail;
+                                add_char(l, ch);
+                                continue;
+ fail:                          LISP_RECOVER(l, "%y'invalid-escape-literal\n %r\"%s\"%t", num);
+                                assert(0);  /* not reached */
+                                break;
+                        case EOF:
+                                l->reader_incomplete = 1;
+                                return NULL;
+                        default:
+                                LISP_RECOVER(l, "%y'invalid-escape-char\n %r\"%c\"%t", ch);
+                        }
+                }
+                if (ch == '"')
+                        return new_token(l);
+                add_char(l, ch);
+        }
+        return NULL;
 }
 
 static int keyval(lisp_t * l, io_t * i, hash_table_t *ht, char *key) {
 	lisp_cell_t *val;
-	if (!(val = reader(l, i)))
+	if (!(val = reader(l, i))) {
+		l->reader_incomplete = 1;
 		return -1;
+	}
 	if (hash_insert(ht, key, cons(l, mk_str(l, key), val)) < 0)
 		return -1;
 	return 0;
@@ -171,8 +178,10 @@ static lisp_cell_t *read_hash(lisp_t * l, io_t * i) {
 	lisp_cell_t *ret = mk_hash(l, ht);
 	for (;;) {
 		token = lexer(l, i);
-		if (!token)
+		if (!token) {
+			l->reader_incomplete = 1;
 			goto fail;
+		}
 		switch (token[0]) {
 		case '}':
 			free(token);
@@ -303,8 +312,10 @@ lisp_cell_t *reader(lisp_t * l, io_t * i) {
 	}
 	case '\'':
 		free(token);
-		if (!(ret = reader(l, i)))
+		if (!(ret = reader(l, i))) {
+			l->reader_incomplete = 1;
 			return NULL;
+		}
 		return mk_list(l, l->quote, ret, NULL);
 /*	case '`': // TODO
 		free(token);
@@ -340,41 +351,51 @@ lisp_cell_t *reader(lisp_t * l, io_t * i) {
 
 /**@brief read in a list*/
 static lisp_cell_t *read_list(lisp_t * l, io_t * i) {
-	assert(l && i);
-	char *token = lexer(l, i), *stok;
-	lisp_cell_t *a = NULL, *b = NULL;
-	if (!token)
-		return NULL;
-	switch (token[0]) {
-	case ')':
-		free(token);
-		return gsym_nil();
-	case '}':
-		free(token);
-		return gsym_nil();
-	case '.':
-		if (!parse_dotted)
-			goto nodots;
-		if (!(a = reader(l, i)))
-			return NULL;
-		if (!(stok = lexer(l, i)))
-			return NULL;
-		if (strcmp(stok, ")")) {
-			free(stok);
-			LISP_RECOVER(l, "%y'invalid-cons%t %r\"%s\"%t", "unexpected right parenthesis");
-		}
-		free(token);
-		free(stok);
-		return a;
-	default:
-		break;
-	}
+        assert(l && i);
+        char *token = lexer(l, i), *stok;
+        lisp_cell_t *a = NULL, *b = NULL;
+        if (!token) {
+                l->reader_incomplete = 1;
+                return NULL;
+        }
+        switch (token[0]) {
+        case ')':
+                free(token);
+                return gsym_nil();
+        case '}':
+                free(token);
+                return gsym_nil();
+        case '.':
+                if (!parse_dotted)
+                        goto nodots;
+                if (!(a = reader(l, i))) {
+                        l->reader_incomplete = 1;
+                        return NULL;
+                }
+                if (!(stok = lexer(l, i))) {
+                        l->reader_incomplete = 1;
+                        return NULL;
+                }
+                if (strcmp(stok, ")")) {
+                        free(stok);
+                        LISP_RECOVER(l, "%y'invalid-cons%t %r\"%s\"%t", "unexpected right parenthesis");
+                }
+                free(token);
+                free(stok);
+                return a;
+        default:
+                break;
+        }
  nodots:
-	unget_token(l, token);
-	if (!(a = reader(l, i)))
-		return NULL;	/* force evaluation order */
-	if (!(b = read_list(l, i)))
-		return NULL;
-	return cons(l, a, b);
+        unget_token(l, token);
+        if (!(a = reader(l, i))) {
+                l->reader_incomplete = 1;
+                return NULL;    /* force evaluation order */
+        }
+        if (!(b = read_list(l, i))) {
+                l->reader_incomplete = 1;
+                return NULL;
+        }
+        return cons(l, a, b);
 }
 

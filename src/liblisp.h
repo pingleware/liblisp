@@ -63,6 +63,14 @@ typedef struct hash_table hash_table_t; /**< standard hash table implementation 
 typedef struct tr_state tr_state_t;     /**< state for translation functions */
 typedef struct cell lisp_cell_t;               /**< a lisp object, or "cell" */
 typedef struct lisp lisp_t;             /**< a full lisp environment */
+
+/** Result of reading one Lisp expression from an input stream. */
+typedef enum {
+        LISP_READ_OK,
+        LISP_READ_EOF,
+        LISP_READ_INCOMPLETE,
+        LISP_READ_ERROR
+} lisp_read_status_t;
 typedef lisp_cell_t *(*lisp_subr_func)(lisp_t *, lisp_cell_t *); /**< lisp primitive operations */
 typedef void *(*hash_func)(const char *key, void *val); /**< for hash foreach */
 
@@ -1195,6 +1203,12 @@ LIBLISP_API lisp_t *lisp_init(void);
  *  @param  i     I/O stream to read from
  *  @return lisp_cell_t* a parsed s-expression or NULL on failure**/
 LIBLISP_API lisp_cell_t *lisp_read(lisp_t *l, io_t *i);
+
+/** Read one expression and distinguish EOF, incomplete input, and errors.
+ *  expression receives the parsed cell on LISP_READ_OK; otherwise NULL.
+ */
+LIBLISP_API lisp_read_status_t
+lisp_read_checked(lisp_t *l, io_t *i, lisp_cell_t **expression);
 
 /** @brief  print out an s-expression
  *  @param  l    a lisp environment which contains the IO stream to print to

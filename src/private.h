@@ -209,7 +209,8 @@ struct lisp {
 		color_on:     1, /**< REPL Colorize output*/
 		prompt_on:    1, /**< REPL '>' Turn prompt on*/
 		gc_off:       1, /**< turn the garbage collector off*/
-		editor_on:    1; /**< REPL Turn the line editor on*/
+		editor_on:    1, /**< REPL Turn the line editor on*/
+		reader_incomplete: 1; /**< EOF occurred inside an expression */
 	unsigned cur_depth; /**< current recursion depth of the interpreter*/
 };
 
